@@ -1,0 +1,9 @@
+{
+  "name": "GitShit Done",
+  "description": "Powerful Git automation for finalizing tasks, staging changes, and generating high-impact commits.",
+  "version": "1.0.0",
+  "author": "Nitro AI",
+  "skills": [
+    "skills/gitshit_done.md"
+  ]
+}

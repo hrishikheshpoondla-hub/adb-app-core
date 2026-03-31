@@ -1,0 +1,38 @@
+# Gradle files
+.gradle/
+build/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.DS_Store
+
+# Local configuration
+local.properties
+
+# Log files
+*.log
+log.txt
+log2.txt
+log_mirror.txt
+er.log
+build.log
+build_error.log
+build_error_2.log
+build_error_3.log
+build_error_raw.txt
+build_log_raw.txt
+install.log
+
+# Large binaries & artifacts
+*.zip
+*.h264
+*.apk
+*.jar
+
+# Scratch / Temp
+/tmp/
+
+# Antigravity artifacts (managed)
+#!.gemini/antigravity/brain/
+#!C:\Users\hrish\.gemini\antigravity\brain\
