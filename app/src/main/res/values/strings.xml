@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ADB Navigator</string>
+    <string name="accessibility_service_description">Nitro Omni - Proactive Context-Aware Assistant. Monitors screen for critical events and autonomous agent execution.</string>
+</resources>

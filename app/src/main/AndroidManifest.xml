@@ -1,6 +1,5 @@
 <!-- AndroidManifest.xml -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.guardian.adbnavigator">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Network access for ADB over TCP -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -10,7 +9,8 @@
     <!-- Voice recognition -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Text-to-speech -->
+    <!-- Pulse Persistence -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <!-- File access for pull/push transfers -->
@@ -19,9 +19,18 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
-        android:label="ADB Navigator"
+        android:label="Nitro ADB"
+        android:icon="@drawable/ic_nitro_icon"
+        android:roundIcon="@drawable/ic_nitro_icon"
+        android:theme="@style/Theme.AdbNavigator"
         android:hardwareAccelerated="true">
 
         <activity
@@ -33,6 +42,29 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".core.NitroDeviceAdmin"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_receiver" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".core.NitroAccessibilityService"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/nitro_accessibility_config" />
+        </service>
 
     </application>
 </manifest>

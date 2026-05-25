@@ -1,5 +1,5 @@
 // ============================================================
-// settings/SettingsViewModel.kt
+// settings/SettingsViewModel.kt (PC-Less Evolution - RESTORED)
 // ============================================================
 package com.guardian.adbnavigator.settings
 
@@ -14,31 +14,39 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import android.util.Log
 
 class SettingsViewModel : ViewModel() {
 
     data class SettingsState(
-        val pin: IntArray = intArrayOf(0, 0, 0, 0),
+        val pin: IntArray = intArrayOf(),
         val coords: Map<Int, PinUnlockManager.Point> = emptyMap(),
         val isConnected: Boolean = false,
-        val batteryLevel: String = "Unknown",
-        val isRefreshingApps: Boolean = false
+        val isRefreshingApps: Boolean = false,
+        val pairResult: String = "",
+        val publicKey: String = "No Identity Forged",
+        val authPushStatus: String = "Idle"
     )
 
     private val _isRefreshingApps = MutableStateFlow(false)
+    private val _pairResult = MutableStateFlow("Ready for Bridge Pulse")
+    private val _authPushStatus = MutableStateFlow("Idle")
 
-    // Bridge state from manager to UI
     val state: StateFlow<SettingsState> = combine(
         PinUnlockManager.pin,
         PinUnlockManager.coords,
         AdbConnectionManager.state,
-        _isRefreshingApps
-    ) { pin, coords, adbState, refreshing ->
+        _isRefreshingApps,
+        _pairResult
+    ) { pin, coords, adbState, refreshing, pairRes ->
         SettingsState(
             pin = pin,
             coords = coords,
             isConnected = adbState is AdbConnectionManager.State.Connected,
-            isRefreshingApps = refreshing
+            isRefreshingApps = refreshing,
+            pairResult = pairRes,
+            publicKey = AdbConnectionManager.getPublicKey() ?: "Identity Missing",
+            authPushStatus = _authPushStatus.value
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsState())
 
@@ -46,10 +54,24 @@ class SettingsViewModel : ViewModel() {
         refreshStats()
     }
 
+    /** 
+     * THE NITRO PAIR PULSE:
+     * (Placeholder for future Wireless Pairing Bridge)
+     */
+    /** 
+     * THE NITRO PAIR PULSE (Android 11+ Handshake)
+     */
+    fun pairDevice(host: String, port: Int, code: String) {
+        viewModelScope.launch {
+            _pairResult.value = "Engaging Pulse Handshake... Standby."
+            val success = AdbConnectionManager.pair(host, port, code)
+            _pairResult.value = if (success) "Pairing SUCCESS. Sir/Ma'am." else "Pairing FAILED (Check code/port). Sir/Ma'am."
+        }
+    }
+
     fun refreshStats() {
         viewModelScope.launch {
             if (AdbConnectionManager.isConnected) {
-                // Background refresh of apps for voice resolver
                 _isRefreshingApps.value = true
                 CommandResolver.refreshAppCache()
                 _isRefreshingApps.value = false
@@ -57,15 +79,23 @@ class SettingsViewModel : ViewModel() {
         }
     }
 
-    fun updatePin(newPin: IntArray) {
-        PinUnlockManager.setPin(newPin)
-    }
-
-    fun calibrateDigit(digit: Int, x: Int, y: Int) {
-        PinUnlockManager.calibrateDigit(digit, x, y)
-    }
-
     fun resetToDefaults() {
         PinUnlockManager.loadDefaults()
+    }
+
+    fun forgeNewIdentity() {
+        viewModelScope.launch {
+            _authPushStatus.value = "Forging..."
+            AdbConnectionManager.forgeIdentity()
+            _authPushStatus.value = "Identity Forged. Sir/Ma'am."
+        }
+    }
+
+    fun pushIdentityToTarget() {
+        viewModelScope.launch {
+            _authPushStatus.value = "Injecting..."
+            val success = AdbConnectionManager.pushAuthToTarget()
+            _authPushStatus.value = if (success) "Auth Injected!" else "Push Failed (Root Required?)"
+        }
     }
 }

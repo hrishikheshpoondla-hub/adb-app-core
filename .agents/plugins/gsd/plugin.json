@@ -1,0 +1,11 @@
+{
+  "name": "GSD Engine",
+  "description": "High-performance spec-driven development framework for Antigravity. Solves context rot and ensures reliable execution.",
+  "version": "1.30.0",
+  "author": "gsd-build (Nitro AI Manifest)",
+  "skills": [
+    "skills/planner.md",
+    "skills/executor.md",
+    "skills/verifier.md"
+  ]
+}

@@ -35,7 +35,7 @@ class ScreenMirrorVideoDecoder(
     private fun decodeLoop() {
         var codec: MediaCodec? = null
         try {
-            val buffer = ByteBuffer.allocate(2 * 1024 * 1024) // 2MB Ring Buffer
+            val buffer = ByteBuffer.allocate(256 * 1024) // 256KB buffer for smoother frame ingestion
             var sps: ByteArray? = null
             var pps: ByteArray? = null
             var syncStarted = false
@@ -49,11 +49,28 @@ class ScreenMirrorVideoDecoder(
                 return -1
             }
 
-            val readBuf = ByteArray(65536)
+            val readBuf = ByteArray(32768) // 32KB buffer for faster ingestion
             while (isRunning) {
-                val n = try { source.read(readBuf) } catch (e: Exception) { break }
-                if (n <= 0) break
+                // Log.d("H264Dec", "Awaiting stream data...")
+                val n = try { source.read(readBuf) } catch (e: Exception) { 
+                    Log.e("H264Dec", "Read error: ${e.message}")
+                    break 
+                }
+                if (n <= 0) {
+                    Log.w("H264Dec", "Stream closed (n=$n)")
+                    break
+                }
+                Log.d("H264Dec", "Ingested $n bytes")
                 
+                // Guard against BufferOverflowException: compact if needed
+                if (buffer.remaining() < n) {
+                    buffer.compact()
+                    if (buffer.remaining() < n) {
+                        // Buffer truly full — skip this chunk to avoid crash
+                        Log.w("H264Dec", "Buffer full, dropping $n bytes")
+                        continue
+                    }
+                }
                 buffer.put(readBuf, 0, n)
                 buffer.flip()
                 
@@ -119,8 +136,14 @@ class ScreenMirrorVideoDecoder(
             setByteBuffer("csd-1", ByteBuffer.wrap(pps))
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, width * height)
             setInteger(MediaFormat.KEY_PUSH_BLANK_BUFFERS_ON_STOP, 1)
+            // EXTREME LOW LATENCY (BASELINE PROFILE)
+            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
+            setInteger(MediaFormat.KEY_OPERATING_RATE, 120) // Overclock decoder cycle
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                setInteger(MediaFormat.KEY_ALLOW_FRAME_DROP, 1)
+            }
         }
-        // FORCE HARDWARE SPEED
         val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         codec.configure(format, surface, null, 0)
         codec.start()
@@ -128,7 +151,7 @@ class ScreenMirrorVideoDecoder(
     }
 
     private fun feedNal(codec: MediaCodec, nal: ByteArray) {
-        val inIdx = codec.dequeueInputBuffer(5000L) // Shorter timeout for FPS
+        val inIdx = codec.dequeueInputBuffer(1000L) // Ultra-fast timeout
         if (inIdx >= 0) {
             codec.getInputBuffer(inIdx)?.apply {
                 clear()

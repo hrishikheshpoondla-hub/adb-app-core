@@ -78,9 +78,9 @@ fun FileBrowserScreen(vm: FileBrowserViewModel = viewModel()) {
                         file = file,
                         onClick = {
                             if (file.isDir) vm.loadPath(file.path)
-                            // TODO: Add file preview or pull option
                         },
-                        onDelete = { vm.deleteFile(file) }
+                        onDelete = { vm.deleteFile(file) },
+                        onDownload = { vm.downloadFile(file) }
                     )
                     HorizontalDivider(color = Color(0xFF2E2E2E), thickness = 0.5.dp)
                 }
@@ -93,7 +93,8 @@ fun FileBrowserScreen(vm: FileBrowserViewModel = viewModel()) {
 private fun FileRow(
     file: AdbFile,
     onClick: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onDownload: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -133,6 +134,11 @@ private fun FileRow(
             )
         }
 
+        if (!file.isDir) {
+            IconButton(onClick = onDownload) {
+                Icon(Icons.Default.Download, contentDescription = "Download", tint = Color.LightGray, modifier = Modifier.size(18.dp))
+            }
+        }
         IconButton(onClick = onDelete) {
             Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.DarkGray, modifier = Modifier.size(18.dp))
         }

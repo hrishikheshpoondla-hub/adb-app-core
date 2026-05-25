@@ -10,12 +10,18 @@ Evolved from your `AdbPinUnlocker.java` + `voice_adb.py` scripts.
 ```
 AdbNavigatorApp
 ├── core/
-│   └── AdbConnectionManager.kt     ← Singleton Dadb TCP connection
+│   ├── AdbConnectionManager.kt     ← Singleton Dadb TCP connection
+│   ├── RalphLoopController.kt     ← Autonomous Agent (Mission Engine)
+│   └── PhantomHidController.kt    ← Blind input macro engine
+├── antigravity/
+│   ├── AntiGravityScreen.kt       ← Gesture Pad + AI Panel Host
+│   └── ai/
+│       └── AntiGravityAIPanel.kt  ← NIM-powered chat interface
 ├── mirror/
 │   ├── ScreenMirrorViewModel.kt    ← Screenshot polling + touch forwarding
 │   └── ScreenMirrorScreen.kt       ← Compose UI with gesture overlay
 ├── apps/
-│   └── AppBrowserViewModel.kt      ← pm list + launch/stop/uninstall
+│   └── AppManagerViewModel.kt      ← pm list + launch/stop/uninstall
 ├── files/
 │   └── FileBrowserViewModel.kt     ← ls / pull / push / delete
 ├── voice/
@@ -24,6 +30,26 @@ AdbNavigatorApp
 │   └── PinUnlockManager.kt         ← Kotlin port of AdbPinUnlocker.java
 └── MainActivity.kt                 ← Navigation host + Connect screen
 ```
+
+---
+
+## High-Level Modules
+
+### 1. AntiGravity (Gesture Pad)
+- Full-screen high-fidelity gesture surface.
+- Supports taps, long-presses, and continuous scrolling via velocity classification.
+- Multi-finger mapping (2-finger swipe for Back/Home, 3-finger tap for Screenshot).
+- Integrated **NVIDIA NIM AI Panel** for natural language instruction.
+
+### 2. Ralph Loop (Autonomous Agent)
+- Goal-oriented recursive mission engine.
+- Uses **NIM Llama-3.3-70b** for reasoning and **UiScout** for screen perception.
+- Can autonomously navigate through complex UIs to achieve a specified goal.
+
+### 3. Nitro Shadow Pivot
+- Hybrid mDNS discovery for Wireless ADB (Android 11+).
+- Automatically pivots TLS-connected devices to Port 5555 for stable link.
+- Self-healing connection monitor ensures the "Shadow Pulse" stays active.
 
 ---
 

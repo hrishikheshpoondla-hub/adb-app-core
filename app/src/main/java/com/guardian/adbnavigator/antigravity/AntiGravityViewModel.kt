@@ -121,7 +121,9 @@ class AntiGravityViewModel(application: Application) : AndroidViewModel(applicat
         throttled(key, config.continuousScrollIntervalMs) {
             val cmd = engine.buildScrollCommand(direction, speed)
             if (cmd.isNotEmpty()) {
-                dispatch(cmd, "${speed.name.lowercase().replaceFirstChar { it.uppercase() }} Scroll ${direction.name}", directionIcon(direction))
+                val speedLabel = speed.name.lowercase()
+                val capitalizedSpeed = if (speedLabel.isNotEmpty()) speedLabel.substring(0, 1).uppercase() + speedLabel.substring(1) else ""
+                dispatch(cmd, "$capitalizedSpeed Scroll ${direction.name}", directionIcon(direction))
             }
         }
     }
@@ -189,7 +191,9 @@ class AntiGravityViewModel(application: Application) : AndroidViewModel(applicat
 
     fun onUnlockKey() {
         viewModelScope.launch(Dispatchers.IO) {
-            AdbConnectionManager.pinUnlock(intArrayOf(1, 3, 0, 9, 0, 6))
+            // Use the user-configured PIN from Settings instead of a hardcoded value
+            val pin = com.guardian.adbnavigator.unlock.PinUnlockManager.pin.value
+            AdbConnectionManager.pinUnlock(pin)
         }
     }
 

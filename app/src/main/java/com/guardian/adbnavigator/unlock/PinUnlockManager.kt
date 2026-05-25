@@ -22,17 +22,17 @@ object PinUnlockManager {
     private val _pin = MutableStateFlow(intArrayOf(1, 3, 0, 9, 0, 6))
     val pin: StateFlow<IntArray> = _pin.asStateFlow()
 
-    // ── Coordinate map (digit → tap position) ─────────────────
+    // ── Coordinate map (CONFIRMED via AdbPinUnlocker.java — VERIFIED WORKING) ────
     private val _coords = MutableStateFlow(mutableMapOf(
-        0 to Point(536, 1785),
-        1 to Point(284, 1096),
-        2 to Point(536, 1096),
-        3 to Point(791, 1134),
+        0 to Point(540, 1785),
+        1 to Point(284, 1100),
+        2 to Point(540, 1100),
+        3 to Point(791, 1100),
         4 to Point(284, 1343),
-        5 to Point(536, 1343),
+        5 to Point(540, 1343),
         6 to Point(785, 1343),
         7 to Point(284, 1582),
-        8 to Point(536, 1582),
+        8 to Point(540, 1582),
         9 to Point(797, 1582)
     ))
     val coords: StateFlow<Map<Int, Point>> = _coords.asStateFlow()
@@ -52,28 +52,55 @@ object PinUnlockManager {
     }
 
     /**
-     * Reset coordinates to target Samsung defaults
+     * Reset to confirmed working coordinates (AdbPinUnlocker.java verified)
      */
     fun loadDefaults() {
         _coords.value = mutableMapOf(
-            0 to Point(536, 1785),
-            1 to Point(284, 1096),
-            2 to Point(536, 1096),
-            3 to Point(791, 1134),
+            0 to Point(540, 1785),
+            1 to Point(284, 1100),
+            2 to Point(540, 1100),
+            3 to Point(791, 1100),
             4 to Point(284, 1343),
-            5 to Point(536, 1343),
+            5 to Point(540, 1343),
             6 to Point(785, 1343),
             7 to Point(284, 1582),
-            8 to Point(536, 1582),
+            8 to Point(540, 1582),
             9 to Point(797, 1582)
         )
     }
 
     /**
-     * Full unlock sequence using current PIN pulse
+     * Full unlock sequence using calibrated PIN + coordinates.
+     * Runs the complete sequence with proper Samsung-specific timing.
      */
     suspend fun unlock() = withContext(Dispatchers.IO) {
-        AdbConnectionManager.pinUnlock(_pin.value)
+        val d = AdbConnectionManager
+        val currentPin = _pin.value
+        val currentCoords = _coords.value
+
+        // Step 1: Wake + Trigger
+        d.shell("input keyevent 224")
+        d.shell("input keyevent 82")
+        kotlinx.coroutines.delay(400)
+
+        // Step 2: Aggressive swipe from extreme bottom to reveal PIN pad
+        d.shell("input swipe 540 2100 540 800 200")
+        kotlinx.coroutines.delay(1000) // Critical: wait for PIN pad to fully animate in
+
+        // Step 3: Enter each digit with calibrated coordinates
+        for (digit in currentPin) {
+            val p = currentCoords[digit]
+            if (p != null) {
+                d.shell("input tap ${p.x} ${p.y}")
+                kotlinx.coroutines.delay(150) // Give each tap time to register
+            } else {
+                android.util.Log.e("PinUnlockManager", "No coordinate for digit: $digit")
+            }
+        }
+
+        // Step 4: Confirm
+        kotlinx.coroutines.delay(100)
+        d.shell("input keyevent 66")
     }
 
     /**

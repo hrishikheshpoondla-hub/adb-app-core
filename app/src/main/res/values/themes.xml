@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AdbNavigator" parent="android:Theme.Material.NoActionBar">
+        <!-- Status Bar & Navigation Bar will be handled by WindowCompat in MainActivity -->
+    </style>
+</resources>

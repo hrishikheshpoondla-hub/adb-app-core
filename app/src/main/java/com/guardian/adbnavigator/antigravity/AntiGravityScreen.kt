@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -38,18 +40,138 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-// ── Color palette ─────────────────────────────────────────────
-private val PadBackground = Color(0xFF1A1A2E)
-private val Cyan = Color(0xFF00E5FF)
-private val CyanDim = Color(0xFF00E5FF).copy(alpha = 0.06f)
-private val CyanGlow = Color(0xFF00E5FF).copy(alpha = 0.15f)
-private val SurfaceDark = Color(0xFF121212)
-private val CardDark = Color(0xFF1E1E1E)
-private val TextWhite = Color(0xFFE0E0E0)
-private val ErrorRed = Color(0xFFFF5252)
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.guardian.adbnavigator.voice.VoiceCommandEngine
 
 @Composable
-fun AntiGravityScreen(vm: AntiGravityViewModel) {
+fun AntiGravityScreen(vm: AntiGravityViewModel, voiceEngine: VoiceCommandEngine = viewModel()) {
+    val missionLog by voiceEngine.log.collectAsState()
+    var showDrawer by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF080808)) // Deep Carbon
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // ── Top Bar ───────────────────────────────────────────
+            StitchHeader(vm.state.collectAsState().value) { showDrawer = !showDrawer }
+
+            // ── Master Pad Area ───────────────────────────────────
+            Box(modifier = Modifier.weight(1f)) {
+                AntiGravityPadArea(vm)
+            }
+        }
+
+        // ── Tactical Drawer (Telemetry) ───────────────────────
+        AnimatedVisibility(
+            visible = showDrawer,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            TacticalTelemetryDrawer(missionLog) { showDrawer = false }
+        }
+    }
+}
+
+@Composable
+private fun StitchHeader(state: AntiGravityViewModel.State, onToggleDrawer: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(20.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column {
+            Text(
+                text = "ANTIGRAVITY",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 2.sp
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (state.isConnected) Color(0xFF00E676) else Color(0xFFFF1744))
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (state.isConnected) "SYSTEMS_NOMINAL" else "LINK_SEVERED",
+                    color = if (state.isConnected) Color(0xFF00E676) else Color(0xFFFF1744),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        
+        Surface(
+            onClick = onToggleDrawer,
+            color = Color.White.copy(alpha = 0.05f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+        ) {
+            Icon(
+                Icons.Default.Terminal,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.padding(10.dp).size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TacticalTelemetryDrawer(log: List<String>, onClose: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.6f),
+        color = Color(0xFF0D0D0D),
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+    ) {
+        Column(modifier = Modifier.padding(24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "TACTICAL_TELEMETRY",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                )
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, null, tint = Color.Gray)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val recentLog = log.takeLast(50)
+                items(recentLog.size) { index ->
+                    val entry = recentLog[index]
+                    Text(
+                        text = "» $entry",
+                        color = if (entry.contains("Error")) Color(0xFFFF1744) else Color(0xFF00E676),
+                        fontSize = 11.sp,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AntiGravityPadArea(vm: AntiGravityViewModel, modifier: Modifier = Modifier) {
     val state by vm.state.collectAsState()
     val density = LocalDensity.current.density
 
@@ -68,13 +190,10 @@ fun AntiGravityScreen(vm: AntiGravityViewModel) {
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .background(SurfaceDark)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // ── Top bar ───────────────────────────────────────────
-        TopBar(state)
-
         // ── Error banner ──────────────────────────────────────
         AnimatedVisibility(
             visible = state.errorMessage != null,
@@ -85,12 +204,12 @@ fun AntiGravityScreen(vm: AntiGravityViewModel) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ErrorRed.copy(alpha = 0.15f))
+                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.15f))
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = "⚠ $msg",
-                        color = ErrorRed,
+                        color = MaterialTheme.colorScheme.error,
                         fontSize = 13.sp
                     )
                 }
@@ -102,10 +221,10 @@ fun AntiGravityScreen(vm: AntiGravityViewModel) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(PadBackground)
-                .alpha(state.config.padOpacity)
+                .padding(20.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .background(Color.White.copy(alpha = 0.03f))
+                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(32.dp))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -139,7 +258,7 @@ fun AntiGravityScreen(vm: AntiGravityViewModel) {
                             latestPos = lastChange.position
 
                             // Consume all changes to prevent conflicts
-                            event.changes.forEach { it.consume() }
+                            event.changes.forEach { change -> change.consume() }
 
                             // Continuous scroll while single-finger dragging
                             if (pointerCount == 1 && downEdge == EdgeZone.NONE) {
@@ -160,7 +279,7 @@ fun AntiGravityScreen(vm: AntiGravityViewModel) {
                                     }
                                 }
                             }
-                        } while (event.changes.any { it.pressed })
+                        } while (event.changes.any { ch -> ch.pressed })
 
                         val duration = System.currentTimeMillis() - downTime
                         val dx = latestPos.x - downPos.x
@@ -206,15 +325,15 @@ fun AntiGravityScreen(vm: AntiGravityViewModel) {
                     .alpha(0.25f),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("⊕", fontSize = 32.sp, color = Cyan)
-                Text("Touch anywhere", fontSize = 12.sp, color = Cyan)
+                Text("⊕", fontSize = 32.sp, color = Color.White.copy(alpha = 0.1f))
+                Text("SYNA_TOUCH_SURFACE", fontSize = 10.sp, color = Color.White.copy(alpha = 0.1f), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
             }
 
             // ── Gesture label overlay at bottom ───────────────
             if (state.config.showGestureLabel) {
                  androidx.compose.animation.AnimatedVisibility(
                         visible = showLabel,
-                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                        enter = slideInVertically(initialOffsetY = { height -> height }) + fadeIn(),
                         exit = fadeOut(animationSpec = tween(500)),
                         modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
                  ) {
@@ -276,34 +395,32 @@ private fun TopBar(state: AntiGravityViewModel.State) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .background(CardDark)
+            .height(56.dp)
+            .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = "AntiGravity",
-            color = Cyan,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.headlineSmall
         )
         Spacer(Modifier.weight(1f))
 
         // Connection indicator
         Box(
             modifier = Modifier
-                .size(10.dp)
+                .size(12.dp)
                 .clip(CircleShape)
                 .background(
-                    if (state.isConnected) Color(0xFF4CAF50) else ErrorRed
+                    if (state.isConnected) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error
                 )
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = if (state.isConnected) "LIVE" else "OFFLINE",
-            color = if (state.isConnected) Color(0xFF4CAF50) else ErrorRed,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold
+            color = if (state.isConnected) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.labelMedium
         )
     }
 }
@@ -313,24 +430,23 @@ private fun TopBar(state: AntiGravityViewModel.State) {
 private fun GestureLabel(icon: String, text: String) {
     Box(
         modifier = Modifier
-            .fillMaxWidth(0.85f)
-            .clip(RoundedCornerShape(12.dp))
+            .fillMaxWidth(0.9f)
+            .clip(MaterialTheme.shapes.medium)
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        Cyan.copy(alpha = 0.15f),
-                        Color(0xFF6200EA).copy(alpha = 0.15f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f)
                     )
                 )
             )
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = "$icon  $text",
-            color = TextWhite,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center
         )
     }
@@ -339,8 +455,8 @@ private fun GestureLabel(icon: String, text: String) {
 // ── Dot Grid Drawing ──────────────────────────────────────────
 private fun DrawScope.drawDotGrid() {
     val spacing = 32.dp.toPx()
-    val dotRadius = 1.5f
-    val dotColor = CyanDim
+    val dotRadius = 1.2f
+    val dotColor = Color.Gray.copy(alpha = 0.2f)
 
     var x = spacing
     while (x < size.width) {
@@ -362,12 +478,13 @@ private fun DrawScope.drawDotGrid() {
 private fun EdgeZoneOverlay(engine: GesturePadEngine, density: Float) {
     val leftEdgePx = engine.dpToPx(engine.config.edgeSwipeZoneLeftDp)
     val bottomEdgePx = engine.dpToPx(engine.config.edgeSwipeZoneBottomDp)
+    val color = MaterialTheme.colorScheme.primary
 
     Canvas(modifier = Modifier.fillMaxSize()) {
         // Left edge glow
         drawRect(
             brush = Brush.horizontalGradient(
-                colors = listOf(CyanGlow, Color.Transparent),
+                colors = listOf(color.copy(alpha = 0.1f), Color.Transparent),
                 startX = 0f,
                 endX = leftEdgePx
             ),
@@ -377,7 +494,7 @@ private fun EdgeZoneOverlay(engine: GesturePadEngine, density: Float) {
         // Bottom edge glow
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, CyanGlow),
+                colors = listOf(Color.Transparent, color.copy(alpha = 0.1f)),
                 startY = size.height - bottomEdgePx,
                 endY = size.height
             ),
@@ -414,9 +531,10 @@ private fun RippleEffect(center: Offset, trigger: Int) {
         }
     }
 
+    val rippleColor = Color(0xFF00E676)
     Canvas(modifier = Modifier.fillMaxSize()) {
         drawCircle(
-            color = Cyan.copy(alpha = animatedAlpha.value),
+            color = rippleColor.copy(alpha = animatedAlpha.value),
             radius = animatedRadius.value,
             center = center
         )
@@ -430,19 +548,19 @@ private fun QuickKeysRow(vm: AntiGravityViewModel) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CardDark)
-            .horizontalScroll(scrollState)
-            .padding(vertical = 6.dp, horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(bottom = 20.dp, start = 20.dp, end = 20.dp)
+            .horizontalScroll(scrollState),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        QuickKey(icon = Icons.Default.ArrowBack, label = "Back") { vm.onBackKey() }
-        QuickKey(icon = Icons.Default.Home, label = "Home") { vm.onHomeKey() }
-        QuickKey(icon = Icons.Default.Lock, label = "Unlock") { vm.onUnlockKey() }
-        QuickKey(icon = Icons.Default.ViewCarousel, label = "Recents") { vm.onRecentsKey() }
-        QuickKey(icon = Icons.Default.VolumeUp, label = "Vol+") { vm.onVolumeUp() }
-        QuickKey(icon = Icons.Default.VolumeDown, label = "Vol−") { vm.onVolumeDown() }
-        QuickKey(icon = Icons.Default.PowerSettingsNew, label = "Power") { vm.onPowerKey() }
-        QuickKey(icon = Icons.Default.Screenshot, label = "Snap") { vm.onScreenshot() }
+        QuickKey(icon = Icons.Default.ArrowBack, label = "BACK") { vm.onBackKey() }
+        QuickKey(icon = Icons.Default.Home, label = "HOME") { vm.onHomeKey() }
+        QuickKey(icon = Icons.Default.LockOpen, label = "OPEN") { vm.onUnlockKey() }
+        QuickKey(icon = Icons.Default.Apps, label = "APPS") { vm.onRecentsKey() }
+        QuickKey(icon = Icons.Default.VolumeUp, label = "VOL+") { vm.onVolumeUp() }
+        QuickKey(icon = Icons.Default.VolumeDown, label = "VOL-") { vm.onVolumeDown() }
+        QuickKey(icon = Icons.Default.PowerSettingsNew, label = "POWR") { vm.onPowerKey() }
+        QuickKey(icon = Icons.Default.Screenshot, label = "SNAP") { vm.onScreenshot() }
     }
 }
 
@@ -452,25 +570,33 @@ private fun QuickKey(
     label: String,
     onClick: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+    Surface(
+        onClick = onClick,
+        color = Color.White.copy(alpha = 0.05f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+        modifier = Modifier.width(64.dp).height(64.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = Cyan,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            color = TextWhite.copy(alpha = 0.7f),
-            fontSize = 10.sp
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label,
+                color = Color.White.copy(alpha = 0.5f),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            )
+        }
     }
 }
 

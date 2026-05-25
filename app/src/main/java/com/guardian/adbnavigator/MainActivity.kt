@@ -5,20 +5,31 @@ package com.guardian.adbnavigator
 
 import android.Manifest
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import android.content.Context
+import android.os.PowerManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -29,6 +40,7 @@ import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.guardian.adbnavigator.core.AdbConnectionManager
 import com.guardian.adbnavigator.core.MdnsDiscovery
 import com.guardian.adbnavigator.mirror.ScreenMirrorScreen
+import com.guardian.adbnavigator.mirror.ScreenMirrorViewModel
 import com.guardian.adbnavigator.antigravity.AntiGravityScreen
 import com.guardian.adbnavigator.antigravity.AntiGravityViewModel
 import com.guardian.adbnavigator.appmanager.AppManagerScreen
@@ -37,16 +49,46 @@ import com.guardian.adbnavigator.files.FileBrowserViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import com.guardian.adbnavigator.voice.VoiceCommandEngine
 import com.guardian.adbnavigator.voice.VoiceCommandScreen
+import com.guardian.adbnavigator.jailbreak.JailbreakScreen
+import com.guardian.adbnavigator.jailbreak.JailbreakViewModel
 import com.guardian.adbnavigator.settings.SettingsScreen
 import com.guardian.adbnavigator.settings.SettingsViewModel
+import com.guardian.adbnavigator.ui.theme.AdbNavigatorTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AdbConnectionManager.initKeys(filesDir)
-        setContent { AdbNavigatorApp() }
+        
+        // NEURAL WAKE-LOCK: Timed acquire to prevent indefinite drain
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            // Auto-releases after 10 minutes — prevents battery drain on accidental backgrounding
+            powerManager.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Nitro:HeartbeatLock")
+                .acquire(10 * 60 * 1000L)
+        } catch (e: Exception) {
+            Log.e("Nitro", "WakeLock acquisition failed: ${e.message}")
+        }
+        
+        // IMMERSIVE FULL SCREEN: Claim the Notch and hide system bars
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        
+        AdbConnectionManager.initKeys(this)
+        setContent { 
+            AdbNavigatorTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AdbNavigatorApp() 
+                }
+            }
+        }
     }
 }
 
@@ -59,28 +101,172 @@ object Routes {
     const val FILES        = "files"
     const val VOICE        = "voice"
     const val SETTINGS     = "settings"
+    const val JAILBREAK    = "jailbreak"
 }
 
 // ── Root composable ───────────────────────────────────────────
-@OptIn(ExperimentalPermissionsApi::class)
+@OptIn(ExperimentalPermissionsApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AdbNavigatorApp() {
     val navController = rememberNavController()
     val currentRoute by navController.currentBackStackEntryAsState()
     val route = currentRoute?.destination?.route
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     // Request mic permission up front
     val perms = rememberMultiplePermissionsState(
-        listOf(Manifest.permission.RECORD_AUDIO)
+        listOf(android.Manifest.permission.RECORD_AUDIO)
     )
     LaunchedEffect(Unit) { perms.launchMultiplePermissionRequest() }
 
+    if (!perms.allPermissionsGranted && perms.shouldShowRationale) {
+        AlertDialog(
+            onDismissRequest = { /* ignore */ },
+            title = { Text("Audio Permission Required") },
+            text = { Text("AntiGravity AI requires microphone access to process voice commands. Please grant it in settings if previously denied.") },
+            confirmButton = {
+                TextButton(onClick = { perms.launchMultiplePermissionRequest() }) {
+                    Text("Grant")
+                }
+            }
+        )
+    }
+
+    // THE HACK: Hybrid Nitro Discovery Pulse (MDNS + Probing)
+    var lastConnectAttempt by remember { mutableLongStateOf(0L) }
+    val mdnsDiscovery = remember {
+        MdnsDiscovery(context) { host, port ->
+            val now = System.currentTimeMillis()
+            if (!AdbConnectionManager.isConnected && (now - lastConnectAttempt > 10000)) {
+                lastConnectAttempt = now
+                scope.launch {
+                    Log.i("NitroShadow", "MDNS Target Locked! Initiating Shadow Pulse: $host:$port")
+                    AdbConnectionManager.connect(host, port)
+                }
+            }
+        }
+    }
+
+    // REACTIVE RECONNECT: Fire nitroHunt only on Disconnected state to avoid Error-loops
+    val connState by AdbConnectionManager.state.collectAsState()
+    LaunchedEffect(connState) {
+        if (connState is AdbConnectionManager.State.Disconnected) {
+            Log.i("NitroShadow", "Link lost — initiating recovery hunt...")
+            try {
+                delay(1000) // Cooldown to prevent hammer
+                mdnsDiscovery.start()
+                AdbConnectionManager.nitroHunt()
+            } catch (e: Exception) {
+                Log.e("NitroShadow", "Recovery hunt failed: ${e.message}")
+            }
+        }
+    }
+
+    // HEARTBEAT: Verify live connection every 5s; disconnect stale links so the reactive watcher fires
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5000)
+            val s = AdbConnectionManager.state.value
+            if (s is AdbConnectionManager.State.Connected) {
+                // Ping the device — if it fails, force disconnect so re-hunt triggers reactively
+                try {
+                    val ok = AdbConnectionManager.shell("echo hb").isSuccess
+                    if (!ok) {
+                        Log.w("NitroShadow", "Heartbeat failed — forcing disconnect to trigger re-hunt.")
+                        AdbConnectionManager.disconnect()
+                    }
+                } catch (e: Exception) {
+                    AdbConnectionManager.disconnect()
+                }
+            } else if (s !is AdbConnectionManager.State.Connecting) {
+                // Not connected and not already hunting — nudge the hunt
+                try {
+                    mdnsDiscovery.start()
+                    AdbConnectionManager.nitroHunt()
+                } catch (e: Exception) { /* ignore */ }
+            }
+        }
+    }
+
+    // Global Trackpad State Pulse
+    var showPadSheet by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        AdbConnectionManager.state.collect { state ->
+            if (state is AdbConnectionManager.State.Error) {
+                snackbarHostState.showSnackbar(
+                    message = state.message,
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+    }
+
     Scaffold(
-        containerColor = Color(0xFF121212),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            if (route != Routes.MIRROR) {
+                val connState by AdbConnectionManager.state.collectAsState()
+                val isConnected = connState is AdbConnectionManager.State.Connected
+                val host = if (connState is AdbConnectionManager.State.Connected) (connState as AdbConnectionManager.State.Connected).host else "OFFLINE"
+                
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.Surface(
+                        color = if (isConnected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isConnected) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = if (isConnected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = host,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isConnected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        floatingActionButton = {
+            if (route != Routes.CONNECT && route != Routes.SETTINGS && route != Routes.MIRROR) {
+                FloatingActionButton(
+                    onClick = { showPadSheet = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = MaterialTheme.shapes.extraLarge
+                ) {
+                    Icon(Icons.Default.Gamepad, contentDescription = "Master Pad")
+                }
+            }
+        },
         bottomBar = {
-            if (route != Routes.CONNECT) {
-                NavigationBar(containerColor = Color(0xFF1E1E1E)) {
-                    navItems.forEach { item ->
+            if (route != Routes.CONNECT && route != Routes.SETTINGS) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                    tonalElevation = 8.dp
+                ) {
+                    // Optimized to 5 visible items: Mirror, Apps, Files, Voice, Settings
+                    val bottomNavItems = navItems
+                    bottomNavItems.forEach { item ->
                         NavigationBarItem(
                             selected = route == item.route,
                             onClick = {
@@ -90,28 +276,114 @@ fun AdbNavigatorApp() {
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(item.icon, contentDescription = item.label) },
-                            label = { Text(item.label) },
+                            icon = { 
+                                Icon(
+                                    imageVector = item.icon, 
+                                    contentDescription = item.label,
+                                    modifier = Modifier.size(24.dp)
+                                ) 
+                            },
+                            label = { Text(item.label, style = MaterialTheme.typography.labelMedium) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color(0xFF00E5FF),
-                                selectedTextColor = Color(0xFF00E5FF),
-                                unselectedIconColor = Color.Gray,
-                                unselectedTextColor = Color.Gray,
-                                indicatorColor = Color(0xFF2A2A2A)
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
                             )
                         )
                     }
                 }
             }
         }
-    ) { padding ->
+    ) { scaffoldPadding ->
+        if (showPadSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showPadSheet = false },
+                sheetState = sheetState,
+                containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp),
+                dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) }
+            ) {
+                val antiVm: AntiGravityViewModel = viewModel()
+                Box(modifier = Modifier.fillMaxHeight(0.7f)) {
+                    AntiGravityScreen(antiVm)
+                }
+            }
+        }
+
         NavHost(
             navController = navController,
             startDestination = Routes.CONNECT,
-            modifier = Modifier.padding(padding)
+            modifier = Modifier.padding(bottom = scaffoldPadding.calculateBottomPadding())
         ) {
-            composable(Routes.CONNECT)  { ConnectScreen(navController) }
-            composable(Routes.MIRROR)   { ScreenMirrorScreen() }
+            composable(Routes.CONNECT)  {
+                val scope = rememberCoroutineScope()
+                val connState by com.guardian.adbnavigator.core.AdbConnectionManager.state.collectAsState()
+                
+                LaunchedEffect(connState) {
+                    if (connState is com.guardian.adbnavigator.core.AdbConnectionManager.State.Connected) {
+                        navController.navigate(Routes.MIRROR) {
+                            popUpTo(Routes.CONNECT) { inclusive = true }
+                        }
+                    }
+                }
+                
+                com.guardian.adbnavigator.nitro.NitroHuntScreen(
+                    isConnecting = connState is com.guardian.adbnavigator.core.AdbConnectionManager.State.Connecting,
+                    onTriggerLock = {
+                        scope.launch {
+                            try {
+                                com.guardian.adbnavigator.core.AdbConnectionManager.fastShell("input keyevent 26")
+                                Log.i("NitroHunt", "Sent Silent Lock payload")
+                            } catch (e: Exception) {
+                                Log.e("NitroHunt", "Failed to lock: ${e.message}")
+                            }
+                        }
+                    },
+                    onTriggerOverride = {
+                        scope.launch {
+                            try {
+                                com.guardian.adbnavigator.core.AdbConnectionManager.fastShell("am broadcast -a com.guardian.adbnavigator.ACTION_OVERRIDE_PIN")
+                                Log.i("NitroHunt", "Sent PIN Override payload")
+                            } catch (e: Exception) {
+                                Log.e("NitroHunt", "Failed to override PIN: ${e.message}")
+                            }
+                        }
+                    },
+                    onTriggerPhantom = {
+                        scope.launch {
+                            try {
+                                com.guardian.adbnavigator.core.PhantomHidController.executeRsaBlindHandshake { status ->
+                                    Log.i("NitroHunt", "Phantom Status: $status")
+                                }
+                            } catch (e: Exception) {
+                                Log.e("NitroHunt", "Phantom failed: ${e.message}")
+                            }
+                        }
+                    },
+                    onTriggerPivot = {
+                        scope.launch {
+                            com.guardian.adbnavigator.core.AdbConnectionManager.autoPivot { status ->
+                                Log.i("NitroHunt", "Pivot Status: $status")
+                            }
+                        }
+                    },
+                    onInitiateBridge = { ip, port ->
+                        scope.launch {
+                            val ok = com.guardian.adbnavigator.core.AdbConnectionManager.connect(ip, port, manual = true)
+                            if (ok) {
+                                navController.navigate(Routes.MIRROR) {
+                                    popUpTo(Routes.CONNECT) { inclusive = true }
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+            composable(Routes.MIRROR)   { 
+                val mirrorVm: ScreenMirrorViewModel = viewModel()
+                ScreenMirrorScreen(mirrorVm, onExit = { navController.popBackStack() }) 
+            }
             composable(Routes.ANTIGRAVITY) {
                 val vm: AntiGravityViewModel = viewModel()
                 AntiGravityScreen(vm)
@@ -129,133 +401,15 @@ fun AdbNavigatorApp() {
                 val settingsVm: SettingsViewModel = viewModel()
                 SettingsScreen(settingsVm) 
             }
+            composable(Routes.JAILBREAK) {
+                val jailbreakVm: JailbreakViewModel = viewModel()
+                JailbreakScreen(jailbreakVm)
+            }
         }
     }
 }
 
-// ── Connect Screen ────────────────────────────────────────────
-@Composable
-fun ConnectScreen(nav: NavHostController) {
-    var host by remember { mutableStateOf("192.168.0.113") }
-    var port by remember { mutableStateOf("5555") }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var isHunting by remember { mutableStateOf(false) }
-    val connState by AdbConnectionManager.state.collectAsState()
-
-    val discovery = remember { 
-        MdnsDiscovery(context) { ip, p ->
-            host = ip
-            port = p.toString()
-            isHunting = false
-        }
-    }
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
-    ) {
-        Text("ADB Navigator", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF00E5FF))
-        Spacer(Modifier.height(24.dp))
-
-        OutlinedTextField(
-            value = host,
-            onValueChange = { host = it },
-            label = { Text("Device IP", color = Color.Gray) },
-            singleLine = true
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = port,
-            onValueChange = { port = it },
-            label = { Text("Port", color = Color.Gray) },
-            singleLine = true
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(
-            onClick = {
-                scope.launch {
-                    val ok = AdbConnectionManager.connect(host, port.toIntOrNull() ?: 5555)
-                    if (ok) nav.navigate(Routes.MIRROR)
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E5FF)),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text("Connect to Bridge", color = Color.Black, fontWeight = FontWeight.Bold)
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        OutlinedButton(
-            onClick = { 
-                isHunting = true
-                discovery.start() 
-            },
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            enabled = !isHunting,
-            border = BorderStroke(1.dp, Color(0xFF00E5FF)),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            if (isHunting) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color(0xFF00E5FF))
-                Spacer(Modifier.width(12.dp))
-                Text("Hunting Target...", color = Color(0xFF00E5FF))
-            } else {
-                Text("Nitro Hunt (Scan Wi-Fi)", color = Color(0xFF00E5FF))
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF1F1F1F))
-                .padding(16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("REBOOT TIPS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Android resets the ADB bridge on every reboot. If you cannot connect:",
-                color = Color.Gray,
-                fontSize = 11.sp
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "• Enable 'Wireless Debugging' in Developer Options (Permanent)\n" +
-                "• Or Re-run 'adb tcpip 5555' via USB cable.",
-                color = Color(0xFF00E5FF),
-                fontSize = 11.sp,
-                lineHeight = 16.sp
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = when (connState) {
-                is AdbConnectionManager.State.Connecting -> "Authenticating Identity…"
-                is AdbConnectionManager.State.Connected  -> "Bridge Established ✓"
-                is AdbConnectionManager.State.Error      -> "Bridge Refused: ${(connState as AdbConnectionManager.State.Error).message}"
-                else -> ""
-            },
-            color = when (connState) {
-                is AdbConnectionManager.State.Connected -> Color(0xFF4CAF50)
-                is AdbConnectionManager.State.Error     -> Color(0xFFFF5252)
-                else -> Color.Gray
-            },
-            fontSize = 12.sp
-        )
-    }
-}
-
-// ── Destination routes & nav items ──────────────────────────
+// ── Nav items ──────────────────────────
 private data class NavItem(
     val route: String,
     val label: String,
@@ -268,5 +422,6 @@ private val navItems = listOf(
     NavItem(Routes.APPS,        "Apps",    Icons.Default.Apps),
     NavItem(Routes.FILES,       "Files",   Icons.Default.Folder),
     NavItem(Routes.VOICE,       "Voice",   Icons.Default.Mic),
+    NavItem(Routes.JAILBREAK,   "Mission", Icons.Default.Security),
     NavItem(Routes.SETTINGS,    "Settings",Icons.Default.Settings)
 )
